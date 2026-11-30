@@ -1,6 +1,7 @@
 {
   "name": "@aerobeat/vendor-cognito",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "Amazon Cognito sign-in for AeroBeat: implements the IdentityProvider seam.",

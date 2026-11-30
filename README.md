@@ -11,3 +11,9 @@ Verification is local: RS256 against the pool's public keys (cached), checking i
 audience, `token_use=id` and expiry. No AWS call per request.
 
 Live pool: `us-east-1_5vfqfRKzQ` (`aerobeat-athletes`), app client `aerobeat-game`.
+
+## License
+
+The code is [MIT](LICENSE), Copyright (c) 2026 Gambit Games LLC.
+
+AeroBeat, the AeroBeat logo and AeroBeat art are trademarks of Gambit Games LLC. The open-source license covers the code only and grants no right to use the AeroBeat name or branding; forks must use a different name.
