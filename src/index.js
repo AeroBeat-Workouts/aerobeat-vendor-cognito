@@ -11,7 +11,7 @@
 import { createPublicKey, createVerify } from "node:crypto";
 
 /**
- * @param {{region: string, userPoolId: string, clientId: string, fetch?: typeof globalThis.fetch, now?: () => number}} o
+ * @param {{region: string, userPoolId: string, clientId: string | string[], fetch?: typeof globalThis.fetch, now?: () => number}} o
  * @returns {(token: string | undefined) => Promise<{identity: string, email?: string, emailVerified: boolean} | null>}
  */
 export function createCognitoIdentityProvider({ region, userPoolId, clientId, fetch = globalThis.fetch, now = Date.now }) {
@@ -48,7 +48,8 @@ export function createCognitoIdentityProvider({ region, userPoolId, clientId, fe
     if (!key) return null;
     const ok = createVerify("RSA-SHA256").update(`${parts[0]}.${parts[1]}`).verify(key, Buffer.from(parts[2], "base64url"));
     if (!ok) return null;
-    if (claims.iss !== issuer || claims.aud !== clientId || claims.token_use !== "id") return null;
+    const clients = Array.isArray(clientId) ? clientId : [clientId];
+    if (claims.iss !== issuer || !clients.includes(claims.aud) || claims.token_use !== "id") return null;
     if (typeof claims.exp !== "number" || claims.exp * 1000 <= now()) return null;
     if (typeof claims.sub !== "string" || !claims.sub) return null;
     return {
