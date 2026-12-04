@@ -7,8 +7,31 @@ identity (`cognito:<sub>`, email) out, or `null`.
 AeroBeat owns athletes and tiers (`AthleteStore`); this repo only proves who signed in.
 Swap it for another provider by implementing the same one function.
 
-Verification is local: RS256 against the pool's public keys (cached), checking issuer,
-audience, `token_use=id` and expiry. No AWS call per request.
+JWT verification is local: RS256 against the pool's public keys (cached), checking
+issuer, audience, `token_use=id` and expiry. Every valid token then requires a live
+Cognito user lookup. User lookup results are never cached, so an unexpired token
+cannot authenticate after its user is deleted or disabled.
+
+## Constructor contract
+
+`createCognitoIdentityProvider({ region, userPoolId, clientId, getUser, fetch?, now? })`
+requires a `getUser` function; missing or non-function values throw `TypeError` at
+construction. Inject an async `getUser(sub)` that calls Cognito AdminGetUser for the
+verified token's subject and returns its **raw response**, for example:
+
+```js
+{ Enabled: true, UserAttributes: [{ Name: "sub", Value: sub }] }
+```
+
+Only `Enabled === true` with a `sub` attribute exactly matching the verified subject
+is accepted. Missing users, disabled users and missing or mismatched subjects return
+`null`. A lookup error named `UserNotFoundException` also returns `null`; all other
+lookup errors propagate, stopping authentication rather than allowing account
+creation. Invalid tokens never call `getUser`. The caller owns SDK wiring and IAM
+permission for AdminGetUser; this package adds no AWS SDK dependency.
+
+Run the source-only unit suite with `npm test`. It uses local signing keys and fake
+lookup responses; it does not call AWS or prove deployed API behavior.
 
 Live pool: `us-east-1_5vfqfRKzQ` (`aerobeat-athletes`), app client `aerobeat-game`.
 
