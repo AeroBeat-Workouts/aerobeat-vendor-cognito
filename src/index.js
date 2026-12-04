@@ -12,7 +12,7 @@
 import { createPublicKey, createVerify } from "node:crypto";
 
 /**
- * @param {{region: string, userPoolId: string, clientId: string | string[], getUser: (sub: string) => Promise<{Enabled?: boolean, UserAttributes?: Array<{Name?: string, Value?: string}>} | null | undefined>, fetch?: typeof globalThis.fetch, now?: () => number}} o
+ * @param {{region: string, userPoolId: string, clientId: string | string[], getUser: (usernameOrSub: string) => Promise<{Enabled?: boolean, UserAttributes?: Array<{Name?: string, Value?: string}>} | null | undefined>, fetch?: typeof globalThis.fetch, now?: () => number}} o
  * @returns {(token: string | undefined) => Promise<{identity: string, email?: string, emailVerified: boolean} | null>}
  */
 export function createCognitoIdentityProvider({ region, userPoolId, clientId, getUser, fetch = globalThis.fetch, now = Date.now }) {
@@ -54,9 +54,11 @@ export function createCognitoIdentityProvider({ region, userPoolId, clientId, ge
     if (claims.iss !== issuer || !clients.includes(claims.aud) || claims.token_use !== "id") return null;
     if (typeof claims.exp !== "number" || claims.exp * 1000 <= now()) return null;
     if (typeof claims.sub !== "string" || !claims.sub) return null;
+    const usernameOrSub = typeof claims["cognito:username"] === "string" && claims["cognito:username"]
+      ? claims["cognito:username"] : claims.sub;
     let user;
     try {
-      user = await getUser(claims.sub);
+      user = await getUser(usernameOrSub);
     } catch (error) {
       if (/** @type {{name?: string} | null} */ (error)?.name === "UserNotFoundException") return null;
       throw error;
