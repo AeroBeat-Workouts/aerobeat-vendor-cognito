@@ -76,6 +76,32 @@ test("lookup receives the verified subject and accepts raw enabled Cognito user"
   assert.deepEqual(subjects, ["verified-sub"]);
 });
 
+test("signed Google username is used for lookup while identity and matching stay bound to sub", async () => {
+  const usernames = [];
+  let responseSub = "s1";
+  const live = createCognitoIdentityProvider({ ...options, getUser: async (usernameOrSub) => {
+    usernames.push(usernameOrSub);
+    return enabledUser(responseSub);
+  } });
+  const token = sign({ "cognito:username": "Google_fixture", identities: [{ providerName: "Google" }] });
+  assert.deepEqual(await live(token), { identity: "cognito:s1", email: "a@b.c", emailVerified: true });
+  responseSub = "Google_fixture";
+  assert.equal(await live(token), null);
+  assert.deepEqual(usernames, ["Google_fixture", "Google_fixture"]);
+});
+
+test("empty or non-string Cognito usernames fall back to the signed subject", async () => {
+  const lookups = [];
+  const live = createCognitoIdentityProvider({ ...options, getUser: async (usernameOrSub) => {
+    lookups.push(usernameOrSub);
+    return enabledUser("s1");
+  } });
+  for (const username of ["", null, 123, false]) {
+    assert.equal((await live(sign({ "cognito:username": username })))?.identity, "cognito:s1");
+  }
+  assert.deepEqual(lookups, ["s1", "s1", "s1", "s1"]);
+});
+
 test("disabled, missing and mismatched user records cannot authenticate", async () => {
   const records = [
     null, undefined, {},

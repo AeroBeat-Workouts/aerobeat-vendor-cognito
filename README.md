@@ -16,8 +16,12 @@ cannot authenticate after its user is deleted or disabled.
 
 `createCognitoIdentityProvider({ region, userPoolId, clientId, getUser, fetch?, now? })`
 requires a `getUser` function; missing or non-function values throw `TypeError` at
-construction. Inject an async `getUser(sub)` that calls Cognito AdminGetUser for the
-verified token's subject and returns its **raw response**, for example:
+construction. Inject an async `getUser(usernameOrSub)` that passes the supplied value
+unchanged as Cognito AdminGetUser's `Username` and returns its **raw response**.
+After JWT verification, the lookup uses the signed nonempty string
+`cognito:username` claim when present (required for federated users such as Google),
+otherwise the signed `sub` as a local-user fallback. The response must still match
+the signed **subject**, not the lookup username, for example:
 
 ```js
 { Enabled: true, UserAttributes: [{ Name: "sub", Value: sub }] }
