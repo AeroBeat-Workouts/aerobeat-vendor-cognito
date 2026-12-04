@@ -5,16 +5,18 @@
 // identity out ("cognito:<sub>"), or null. Nothing about tiers or AeroBeat accounts
 // lives here; AeroBeat maps the identity to its own athlete record.
 //
-// Verification is local (RS256 against the pool's cached public keys): no AWS call per
-// request. Checks issuer, audience (the game's app client), token_use=id and expiry.
+// JWT verification is local (RS256 against the pool's cached public keys), checking
+// issuer, audience (the game's app client), token_use=id and expiry. Every verified
+// token then requires an uncached live Cognito user lookup through getUser.
 
 import { createPublicKey, createVerify } from "node:crypto";
 
 /**
- * @param {{region: string, userPoolId: string, clientId: string | string[], fetch?: typeof globalThis.fetch, now?: () => number}} o
+ * @param {{region: string, userPoolId: string, clientId: string | string[], getUser: (sub: string) => Promise<{Enabled?: boolean, UserAttributes?: Array<{Name?: string, Value?: string}>} | null | undefined>, fetch?: typeof globalThis.fetch, now?: () => number}} o
  * @returns {(token: string | undefined) => Promise<{identity: string, email?: string, emailVerified: boolean} | null>}
  */
-export function createCognitoIdentityProvider({ region, userPoolId, clientId, fetch = globalThis.fetch, now = Date.now }) {
+export function createCognitoIdentityProvider({ region, userPoolId, clientId, getUser, fetch = globalThis.fetch, now = Date.now }) {
+  if (typeof getUser !== "function") throw new TypeError("getUser must be a function");
   const issuer = `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`;
   /** @type {Map<string, import("node:crypto").KeyObject>} */
   let keys = new Map();
@@ -52,6 +54,15 @@ export function createCognitoIdentityProvider({ region, userPoolId, clientId, fe
     if (claims.iss !== issuer || !clients.includes(claims.aud) || claims.token_use !== "id") return null;
     if (typeof claims.exp !== "number" || claims.exp * 1000 <= now()) return null;
     if (typeof claims.sub !== "string" || !claims.sub) return null;
+    let user;
+    try {
+      user = await getUser(claims.sub);
+    } catch (error) {
+      if (/** @type {{name?: string} | null} */ (error)?.name === "UserNotFoundException") return null;
+      throw error;
+    }
+    if (user?.Enabled !== true || !Array.isArray(user.UserAttributes) ||
+        !user.UserAttributes.some((attribute) => attribute?.Name === "sub" && attribute.Value === claims.sub)) return null;
     return {
       identity: `cognito:${claims.sub}`,
       ...(typeof claims.email === "string" ? { email: claims.email } : {}),
