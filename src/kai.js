@@ -61,22 +61,21 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
       }
       const result = await request("/age-gate/check", { body: { jurisdiction, age } });
       if (!result) throw protocol("Age gate was not found");
-      if (result.status === "PROHIBITED") return { state: "refused", reason: "provider-prohibited" };
+      if (result.status === "PROHIBITED") return { status: "refused", reason: "provider-prohibited" };
       if (result.status === "PASS") {
         // ACTIVE alone (including adult/age-assurance success) is not parental consent.
-        return { state: "refused", reason: "parental-consent-not-established" };
+        return { status: "refused", reason: "parental-consent-not-established" };
       }
       if (result.status !== "CHALLENGE" || !id(result.challenge?.challengeId)) {
         throw protocol("Expected a documented consent challenge");
       }
       if (result.challenge.type !== PARENTAL) {
-        return { state: "refused", reason: "not-parental-consent" };
+        return { status: "refused", reason: "not-parental-consent" };
       }
       return {
-        state: "pending", jurisdiction, challengeId: result.challenge.challengeId,
-        // Presentation only. These are never proof of a grant.
-        ...(text(result.challenge.url) ? { url: result.challenge.url } : {}),
-        ...(text(result.challenge.oneTimePassword) ? { oneTimePassword: result.challenge.oneTimePassword } : {}),
+        status: "pending", binding: { jurisdiction, challengeId: result.challenge.challengeId },
+        // Presentation only; do not persist the provider response or OTP/email.
+        ...(text(result.challenge.url) ? { verificationUrl: result.challenge.url } : {}),
       };
     },
 
@@ -86,51 +85,51 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
      * applying results. Local terminal states must never be revived by old PASSes.
      */
     async verifyCurrentGrant(binding) {
-      if (["refused", "revoked"].includes(binding?.state)) {
-        return { state: binding.state, reason: "local-terminal-state" };
+      if (["refused", "revoked"].includes(binding?.status)) {
+        return { status: binding.status, reason: "local-terminal-status" };
       }
-      if (binding?.state === "expired") return { state: "refused", reason: "enrollment-expired" };
-      if (!["pending", "valid"].includes(binding?.state) || !id(binding.challengeId) ||
+      if (binding?.status === "expired") return { status: "refused", reason: "enrollment-expired" };
+      if (![undefined, "pending", "approved"].includes(binding?.status) || !id(binding?.challengeId) ||
           !text(binding.jurisdiction) ||
           (binding.sessionId !== undefined && !id(binding.sessionId)) ||
           (binding.kuid !== undefined && !id(binding.kuid))) {
         throw new TypeError("Kai verification requires the stored consent binding");
       }
-      if (binding.state === "valid" && (!id(binding.sessionId) || !id(binding.kuid))) {
+      if (binding.status === "approved" && (!id(binding.sessionId) || !id(binding.kuid))) {
         throw new TypeError("A valid grant must retain its session and child binding");
       }
       const challenge = await request("/challenge/get", { query: { challengeId: binding.challengeId } });
-      if (!challenge) return { state: "refused", reason: "challenge-not-found" };
+      if (!challenge) return { status: "refused", reason: "challenge-not-found" };
       if (challenge.challengeId !== binding.challengeId || challenge.type !== PARENTAL) {
         throw protocol("Parental challenge binding mismatch");
       }
       const outcome = await request("/challenge/get-status", { query: { challengeId: binding.challengeId } });
-      if (!outcome) return { state: "refused", reason: "challenge-not-found" };
-      if (outcome.status === "FAIL") return { state: "refused", reason: "provider-challenge-failed" };
-      if (["PENDING", "IN_PROGRESS"].includes(outcome.status)) return { state: "pending" };
+      if (!outcome) return { status: "refused", reason: "challenge-not-found" };
+      if (outcome.status === "FAIL") return { status: "refused", reason: "provider-challenge-failed" };
+      if (["PENDING", "IN_PROGRESS"].includes(outcome.status)) return { status: "pending" };
       if (outcome.status !== "PASS" || !id(outcome.sessionId)) throw protocol("Invalid challenge outcome");
       if (binding.sessionId && binding.sessionId !== outcome.sessionId) throw protocol("Consent session binding mismatch");
 
       const session = await request("/session/get", { query: { sessionId: outcome.sessionId } });
-      if (!session) return { state: "revoked", reason: "session-not-found" };
+      if (!session) return { status: "revoked", reason: "session-not-found" };
       if (session.sessionId !== outcome.sessionId || session.jurisdiction !== binding.jurisdiction ||
           (binding.kuid && session.kuid !== binding.kuid)) throw protocol("Current session binding mismatch");
       if (session.status !== "ACTIVE") throw protocol("Unexpected session status");
       if (session.hasApproverEmail !== true || !id(session.kuid)) {
-        return { state: "revoked", reason: "parent-link-missing" };
+        return { status: "revoked", reason: "parent-link-missing" };
       }
       if (!Array.isArray(session.permissions)) throw protocol("Missing session permissions");
       if (!permissions.every((name) => session.permissions.some((p) => p.name === name && p.enabled === true))) {
-        return { state: "refused", reason: "required-permission-missing" };
+        return { status: "refused", reason: "required-permission-missing" };
       }
       return {
-        state: "valid", challengeId: binding.challengeId, sessionId: session.sessionId,
+        status: "approved", challengeId: binding.challengeId, sessionId: session.sessionId,
         jurisdiction: session.jurisdiction, kuid: session.kuid,
         // Local scope, not a vendor permission name. Never authorize social sharing.
         scopes: ["private-account"],
         parentEvidence: {
           type: PARENTAL, status: "PASS", hasApproverEmail: true,
-          ...(text(outcome.approverEmail) ? { approverEmail: outcome.approverEmail } : {}),
+
         },
       };
     },

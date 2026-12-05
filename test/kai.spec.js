@@ -9,7 +9,7 @@ const otherId = "44444444-4444-4444-8444-444444444444";
 const type = "CHALLENGE_PARENTAL_CONSENT";
 // This is a SYNTHETIC product-configured name, not a reserved vendor permission.
 const permission = "synthetic-private-account-data";
-const binding = { state: "pending", challengeId, jurisdiction: "US-CA" };
+const binding = { status: "pending", challengeId, jurisdiction: "US-CA" };
 const challenge = { challengeId, type };
 const pass = { status: "PASS", sessionId, approverEmail: "parent@example.invalid" };
 const session = {
@@ -45,7 +45,7 @@ test("requires explicit transport, test key and configured permission names", ()
 test("create sends only documented age/jurisdiction to the test host", async () => {
   const adapter = setup([{ status: "CHALLENGE", challenge: { ...challenge, url: "https://example.invalid/consent", oneTimePassword: "TEST01" } }]);
   assert.deepEqual(await adapter.createConsentRequest({ jurisdiction: "US-CA", age: 10, parentApproved: true }), {
-    ...binding, url: "https://example.invalid/consent", oneTimePassword: "TEST01",
+    status: "pending", binding: { challengeId, jurisdiction: "US-CA" }, verificationUrl: "https://example.invalid/consent",
   });
   const call = adapter.calls[0];
   assert.equal(call.url.href, "https://game-api.test.k-id.com/api/v1/age-gate/check");
@@ -68,7 +68,7 @@ test("invalid age/jurisdiction never calls HTTP", async () => {
 test("age gate PASS, prohibited and age assurance are not parental consent", async () => {
   for (const response of [{ status: "PASS", session }, { status: "PROHIBITED" },
     { status: "CHALLENGE", challenge: { ...challenge, type: "CHALLENGE_AGE_GATE_AGE_ASSURANCE" } }]) {
-    assert.equal((await setup([response]).createConsentRequest({ jurisdiction: "US-CA", age: 10 })).state, "refused");
+    assert.equal((await setup([response]).createConsentRequest({ jurisdiction: "US-CA", age: 10 })).status, "refused");
   }
   await assert.rejects(setup([{ status: "unknown" }]).createConsentRequest({ jurisdiction: "US", age: 10 }), protocol);
 });
@@ -76,32 +76,32 @@ test("age gate PASS, prohibited and age assurance are not parental consent", asy
 test("pending and in-progress provider challenges do not query a session", async () => {
   for (const status of ["PENDING", "IN_PROGRESS"]) {
     const adapter = setup([challenge, { status }]);
-    assert.deepEqual(await adapter.verifyCurrentGrant(binding), { state: "pending" });
+    assert.deepEqual(await adapter.verifyCurrentGrant(binding), { status: "pending" });
     assert.equal(adapter.calls.length, 2);
   }
 });
 
 test("refused challenge and missing challenge deny", async () => {
-  assert.equal((await verify([challenge, { status: "FAIL" }])).state, "refused");
-  assert.equal((await verify([{ status: 400, body: { error: "NOT_FOUND" } }])).state, "refused");
-  assert.equal((await verify([challenge, { status: 400, body: { error: "NOT_FOUND" } }])).state, "refused");
+  assert.equal((await verify([challenge, { status: "FAIL" }])).status, "refused");
+  assert.equal((await verify([{ status: 400, body: { error: "NOT_FOUND" } }])).status, "refused");
+  assert.equal((await verify([challenge, { status: 400, body: { error: "NOT_FOUND" } }])).status, "refused");
 });
 
 test("local refused/revoked/expired cannot be revived by stale browser success", async () => {
-  for (const state of ["refused", "revoked", "expired"]) {
+  for (const status of ["refused", "revoked", "expired"]) {
     const adapter = setup([]);
-    const result = await adapter.verifyCurrentGrant({ ...binding, state, parentApproved: true, status: "PASS", sessionId });
-    assert.equal(result.state, state === "expired" ? "refused" : state);
+    const result = await adapter.verifyCurrentGrant({ ...binding, status, parentApproved: true, browserStatus: "PASS", sessionId });
+    assert.equal(result.status, status === "expired" ? "refused" : status);
     assert.equal(adapter.calls.length, 0);
   }
 });
 
 test("fresh parental PASS with current link and required permission grants private scope only", async () => {
   const adapter = setup([challenge, pass, { ...session, permissions: [...session.permissions, { name: "social-sharing", enabled: true }] }]);
-  const result = await adapter.verifyCurrentGrant({ ...binding, parentApproved: false });
+  const result = await adapter.verifyCurrentGrant({ challengeId, jurisdiction: "US-CA" });
   assert.deepEqual(result, {
-    ...binding, state: "valid", sessionId, kuid, scopes: ["private-account"],
-    parentEvidence: { type, status: "PASS", hasApproverEmail: true, approverEmail: "parent@example.invalid" },
+    ...binding, status: "approved", sessionId, kuid, scopes: ["private-account"],
+    parentEvidence: { type, status: "PASS", hasApproverEmail: true },
   });
   assert.deepEqual(adapter.calls.map((c) => c.url.pathname), [
     "/api/v1/challenge/get", "/api/v1/challenge/get-status", "/api/v1/session/get",
@@ -120,19 +120,19 @@ test("fresh parental PASS with current link and required permission grants priva
 test("every valid recheck does a fresh read and detects deleted/revoked session", async () => {
   const adapter = setup([challenge, pass, session, challenge, pass, { status: 400, body: { error: "NOT_FOUND" } }]);
   const first = await adapter.verifyCurrentGrant(binding);
-  assert.equal((await adapter.verifyCurrentGrant(first)).state, "revoked");
+  assert.equal((await adapter.verifyCurrentGrant(first)).status, "revoked");
   assert.equal(adapter.calls.filter((c) => c.url.pathname.endsWith("/session/get")).length, 2);
 });
 
 test("parent unlink or missing child identifier revokes despite historical PASS/email", async () => {
   for (const override of [{ hasApproverEmail: false }, { hasApproverEmail: undefined }, { kuid: undefined }]) {
-    assert.equal((await verify([challenge, pass, { ...session, ...override }])).state, "revoked");
+    assert.equal((await verify([challenge, pass, { ...session, ...override }])).status, "revoked");
   }
 });
 
 test("disabled or absent configured permission refuses a private account", async () => {
   for (const permissions of [[], [{ name: permission, enabled: false }], [{ name: permission, enabled: "true" }]]) {
-    assert.equal((await verify([challenge, pass, { ...session, permissions }])).state, "refused");
+    assert.equal((await verify([challenge, pass, { ...session, permissions }])).status, "refused");
   }
 });
 
@@ -148,7 +148,7 @@ test("wrong challenge type/id and session/jurisdiction/child mismatches fail clo
 
 test("invalid bindings and a browser-only return do not call HTTP", async () => {
   for (const record of [{ status: "PASS", sessionId, parentApproved: true },
-    { ...binding, challengeId: "" }, { ...binding, state: "valid" }, { ...binding, state: "unknown" }]) {
+    { ...binding, challengeId: "" }, { ...binding, status: "approved" }, { ...binding, status: "unknown" }]) {
     const adapter = setup([]);
     await assert.rejects(adapter.verifyCurrentGrant(record), TypeError);
     assert.equal(adapter.calls.length, 0);
