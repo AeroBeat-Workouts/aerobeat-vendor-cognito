@@ -165,6 +165,52 @@ test("unknown/malformed responses never create a grant", async () => {
   await assert.rejects(verify([{ status: 304 }]), protocol);
 });
 
+test("verified expected adult matches actual provider approver without returning either email", async () => {
+  const adapter = setup([challenge, pass, session]);
+  const result = await adapter.verifyCurrentGrant(binding, { expectedApproverEmail: "parent@example.invalid" });
+  assert.equal(result.status, "approved");
+  assert.equal(result.parentIdentityMatched, true);
+  assert.equal(JSON.stringify(result).includes("parent@example.invalid"), false);
+  assert.equal(JSON.stringify(adapter.calls).includes("parent@example.invalid"), false);
+  assert.deepEqual(result.parentEvidence, { type, status: "PASS", hasApproverEmail: true });
+});
+
+test("missing or different provider approver cannot authorize the prebound managing adult", async () => {
+  for (const approverEmail of [undefined, null, "", "different@example.invalid", "Parent@example.invalid"]) {
+    const adapter = setup([challenge, { ...pass, approverEmail }]);
+    const result = await adapter.verifyCurrentGrant(binding, { expectedApproverEmail: "parent@example.invalid" });
+    assert.deepEqual(result, { status: "refused", reason: "parent-identity-mismatch" });
+    assert.equal(adapter.calls.length, 2);
+    assert.equal(result.parentIdentityMatched, undefined);
+  }
+});
+
+test("matching email alone is not enough without a current linked session", async () => {
+  for (const reply of [{ ...session, hasApproverEmail: false },
+    { status: 400, body: { error: "NOT_FOUND" } }, { ...session, permissions: [] }]) {
+    const adapter = setup([challenge, pass, reply]);
+    const result = await adapter.verifyCurrentGrant(binding, { expectedApproverEmail: "parent@example.invalid" });
+    assert.notEqual(result.status, "approved");
+    assert.equal(result.parentIdentityMatched, undefined);
+  }
+});
+
+test("pending challenges and absent expectation never manufacture identity-matched proof", async () => {
+  const adapter = setup([challenge, { status: "PENDING" }]);
+  assert.deepEqual(await adapter.verifyCurrentGrant(binding, { expectedApproverEmail: "parent@example.invalid" }), { status: "pending" });
+  const grant = await setup([challenge, pass, session]).verifyCurrentGrant(binding);
+  assert.equal(grant.status, "approved");
+  assert.equal(grant.parentIdentityMatched, undefined);
+});
+
+test("empty or nonstring expected identity fails before transport", async () => {
+  for (const expectedApproverEmail of [null, "", "   ", true, {}]) {
+    const adapter = setup([]);
+    await assert.rejects(adapter.verifyCurrentGrant(binding, { expectedApproverEmail }), TypeError);
+    assert.equal(adapter.calls.length, 0);
+  }
+});
+
 test("transport, rate-limit and auth failures propagate; never cached success", async () => {
   await assert.rejects(verify([new Error("offline transport failed")]), /offline transport failed/);
   for (const status of [401, 429, 500]) {

@@ -84,7 +84,12 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
      * Caller enforces pending expiry and atomically checks the latest record before
      * applying results. Local terminal states must never be revived by old PASSes.
      */
-    async verifyCurrentGrant(binding) {
+    async verifyCurrentGrant(binding, { expectedApproverEmail } = {}) {
+      // Expected email must come from the ALREADY authenticated, email-verified
+      // adult's current server identity, never a pending record or browser input.
+      if (expectedApproverEmail !== undefined && !text(expectedApproverEmail)) {
+        throw new TypeError("Expected approver identity must be a verified email");
+      }
       if (["refused", "revoked"].includes(binding?.status)) {
         return { status: binding.status, reason: "local-terminal-status" };
       }
@@ -109,6 +114,12 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
       if (["PENDING", "IN_PROGRESS"].includes(outcome.status)) return { status: "pending" };
       if (outcome.status !== "PASS" || !id(outcome.sessionId)) throw protocol("Invalid challenge outcome");
       if (binding.sessionId && binding.sessionId !== outcome.sessionId) throw protocol("Consent session binding mismatch");
+      // k-ID documents this as the email of the approving trusted adult, not
+      // merely the invitation recipient. Exact comparison avoids guessing alias
+      // or case normalization rules. Do not return or log either email.
+      if (expectedApproverEmail !== undefined && outcome.approverEmail !== expectedApproverEmail) {
+        return { status: "refused", reason: "parent-identity-mismatch" };
+      }
 
       const session = await request("/session/get", { query: { sessionId: outcome.sessionId } });
       if (!session) return { status: "revoked", reason: "session-not-found" };
@@ -127,9 +138,9 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
         jurisdiction: session.jurisdiction, kuid: session.kuid,
         // Local scope, not a vendor permission name. Never authorize social sharing.
         scopes: ["private-account"],
+        ...(expectedApproverEmail !== undefined ? { parentIdentityMatched: true } : {}),
         parentEvidence: {
           type: PARENTAL, status: "PASS", hasApproverEmail: true,
-
         },
       };
     },

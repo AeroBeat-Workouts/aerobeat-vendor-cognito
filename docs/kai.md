@@ -39,10 +39,21 @@ provider response, email, or one-time password is returned or needs persisting.
 
 ### Verify
 
-`verifyCurrentGrant(binding)` accepts only a **trusted server record**:
-`{challengeId, jurisdiction, sessionId?, kuid?, status?}`. A minimal binding is
-accepted before approval; `status` defaults to pending. Pin sessionId/kuid after
-approval. An explicit `status: 'approved'` requires both pinned IDs.
+`verifyCurrentGrant(binding, {expectedApproverEmail}?)` accepts only a **trusted
+server record**: `{challengeId, jurisdiction, sessionId?, kuid?, status?}`. A minimal
+binding is accepted before approval; `status` defaults to pending. Pin sessionId/kuid
+after approval. An explicit `status: 'approved'` requires both pinned IDs.
+
+For family bootstrap, Parent must pass the current email of its already
+authenticated, email-verified adult identity as ephemeral `expectedApproverEmail`.
+The documented `/challenge/get-status` response's actual `approverEmail` must
+match **exactly** before approval. Missing/different email returns
+`{status: 'refused', reason: 'parent-identity-mismatch'}`. No alias, whitespace or
+case normalization is guessed. After all current-session checks succeed the
+result adds only `parentIdentityMatched: true`. Neither email is returned,
+persisted or sent in provider requests. Without an expectation the adapter can
+verify provider consent but never returns identity-matched proof; Parent must
+require that proof for a managing-parent link.
 
 The adapter reads `GET /challenge/get?challengeId=...` to confirm parental type,
 then `GET /challenge/get-status?challengeId=...`. Provider `PASS` supplies the
@@ -82,9 +93,12 @@ k-ID sessions do not automatically expire.
 
 `kuid` identifies the **child**, not an authenticated AeroBeat adult. Only bind the
 child after a fresh grant. Parent's prebound adult identity remains its own server
-record; these endpoints expose no opaque managing-adult identity. If the product
-requires proof that the prebound adult personally performed provider approval,
-that correspondence remains a separate integration gap, not an email merge.
+record. The official access/consent overview calls `approverEmail` “The email of
+the approving trusted adult for the current user”; it is not just an invitation
+recipient. Matching that provider identity to an already verified AeroBeat adult
+email closes the forwarded-challenge/different-approver case without lookup or
+account merging. It is email-account correspondence, not an opaque legal identity
+or proof of a biological relationship. These endpoints expose no opaque adult ID.
 `hasApproverEmail` alone can also mean non-consent Verified Parent Linking (VPL).
 VPL is not VPC; parent-invite and age-assurance challenge types are rejected.
 
@@ -108,6 +122,7 @@ configured provider lifecycle or installed/deployed application is proven.
 - [Check age gate](https://docs.k-id.com/api/endpoints/check-age-gate)
 - [Get challenge](https://docs.k-id.com/api/endpoints/get-challenge)
 - [Get challenge status](https://docs.k-id.com/api/endpoints/get-challenge-status)
+- [Approving trusted adult email semantics](https://docs.k-id.com/concepts/access-features-consent/overview)
 - [Get session](https://docs.k-id.com/api/endpoints/get-session)
 - [Session lifecycle](https://docs.k-id.com/concepts/access-features-consent/sessions)
 - [Current parent-link signal](https://docs.k-id.com/get-started/quickstart-guides/parent-linking)
