@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createKaiConsentAdapter } from "../src/kai.js";
+
+const challengeId = "11111111-1111-4111-8111-111111111111";
+const sessionId = "22222222-2222-4222-8222-222222222222";
+const kuid = "33333333-3333-4333-8333-333333333333";
+const otherId = "44444444-4444-4444-8444-444444444444";
+const type = "CHALLENGE_PARENTAL_CONSENT";
+// This is a SYNTHETIC product-configured name, not a reserved vendor permission.
+const permission = "synthetic-private-account-data";
+const binding = { state: "pending", challengeId, jurisdiction: "US-CA" };
+const challenge = { challengeId, type };
+const pass = { status: "PASS", sessionId, approverEmail: "parent@example.invalid" };
+const session = {
+  status: "ACTIVE", sessionId, kuid, jurisdiction: "US-CA", hasApproverEmail: true,
+  permissions: [{ name: permission, enabled: true, managedBy: "GUARDIAN" }],
+};
+function setup(replies) {
+  const calls = [];
+  const adapter = createKaiConsentAdapter({
+    apiKey: "synthetic-test-key", requiredPermissions: [permission],
+    fetch: async (url, options) => {
+      calls.push({ url: new URL(url), ...options });
+      assert.ok(replies.length, "Unexpected HTTP call");
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      const status = typeof reply.status === "number" ? reply.status : 200;
+      return new Response(status === 304 ? null : JSON.stringify(reply.body ?? reply), { status });
+    },
+  });
+  return { ...adapter, calls };
+}
+const verify = (replies, record = binding) => setup(replies).verifyCurrentGrant(record);
+const protocol = { code: "KAI_PROTOCOL_ERROR" };
+
+test("requires explicit transport, test key and configured permission names", () => {
+  const config = { apiKey: "synthetic", fetch: async () => {}, requiredPermissions: [permission] };
+  for (const override of [{ fetch: undefined }, { apiKey: "" }, { requiredPermissions: [] },
+    { requiredPermissions: [permission, permission] }, { requiredPermissions: [""] }]) {
+    assert.throws(() => createKaiConsentAdapter({ ...config, ...override }), TypeError);
+  }
+});
+
+test("create sends only documented age/jurisdiction to the test host", async () => {
+  const adapter = setup([{ status: "CHALLENGE", challenge: { ...challenge, url: "https://example.invalid/consent", oneTimePassword: "TEST01" } }]);
+  assert.deepEqual(await adapter.createConsentRequest({ jurisdiction: "US-CA", age: 10, parentApproved: true }), {
+    ...binding, url: "https://example.invalid/consent", oneTimePassword: "TEST01",
+  });
+  const call = adapter.calls[0];
+  assert.equal(call.url.href, "https://game-api.test.k-id.com/api/v1/age-gate/check");
+  assert.equal(call.method, "POST");
+  assert.deepEqual(JSON.parse(call.body), { jurisdiction: "US-CA", age: 10 });
+  assert.equal(call.headers.Authorization, "Bearer synthetic-test-key");
+  assert.equal(call.redirect, "error");
+  assert.equal(call.cache, "no-store");
+});
+
+test("invalid age/jurisdiction never calls HTTP", async () => {
+  const adapter = setup([]);
+  for (const input of [{ jurisdiction: "US", age: "10" }, { jurisdiction: "US", age: -1 },
+    { jurisdiction: "US", age: 151 }, { jurisdiction: "", age: 10 }]) {
+    await assert.rejects(adapter.createConsentRequest(input), TypeError);
+  }
+  assert.equal(adapter.calls.length, 0);
+});
+
+test("age gate PASS, prohibited and age assurance are not parental consent", async () => {
+  for (const response of [{ status: "PASS", session }, { status: "PROHIBITED" },
+    { status: "CHALLENGE", challenge: { ...challenge, type: "CHALLENGE_AGE_GATE_AGE_ASSURANCE" } }]) {
+    assert.equal((await setup([response]).createConsentRequest({ jurisdiction: "US-CA", age: 10 })).state, "refused");
+  }
+  await assert.rejects(setup([{ status: "unknown" }]).createConsentRequest({ jurisdiction: "US", age: 10 }), protocol);
+});
+
+test("pending and in-progress provider challenges do not query a session", async () => {
+  for (const status of ["PENDING", "IN_PROGRESS"]) {
+    const adapter = setup([challenge, { status }]);
+    assert.deepEqual(await adapter.verifyCurrentGrant(binding), { state: "pending" });
+    assert.equal(adapter.calls.length, 2);
+  }
+});
+
+test("refused challenge and missing challenge deny", async () => {
+  assert.equal((await verify([challenge, { status: "FAIL" }])).state, "refused");
+  assert.equal((await verify([{ status: 400, body: { error: "NOT_FOUND" } }])).state, "refused");
+  assert.equal((await verify([challenge, { status: 400, body: { error: "NOT_FOUND" } }])).state, "refused");
+});
+
+test("local refused/revoked/expired cannot be revived by stale browser success", async () => {
+  for (const state of ["refused", "revoked", "expired"]) {
+    const adapter = setup([]);
+    const result = await adapter.verifyCurrentGrant({ ...binding, state, parentApproved: true, status: "PASS", sessionId });
+    assert.equal(result.state, state === "expired" ? "refused" : state);
+    assert.equal(adapter.calls.length, 0);
+  }
+});
+
+test("fresh parental PASS with current link and required permission grants private scope only", async () => {
+  const adapter = setup([challenge, pass, { ...session, permissions: [...session.permissions, { name: "social-sharing", enabled: true }] }]);
+  const result = await adapter.verifyCurrentGrant({ ...binding, parentApproved: false });
+  assert.deepEqual(result, {
+    ...binding, state: "valid", sessionId, kuid, scopes: ["private-account"],
+    parentEvidence: { type, status: "PASS", hasApproverEmail: true, approverEmail: "parent@example.invalid" },
+  });
+  assert.deepEqual(adapter.calls.map((c) => c.url.pathname), [
+    "/api/v1/challenge/get", "/api/v1/challenge/get-status", "/api/v1/session/get",
+  ]);
+  for (const call of adapter.calls) {
+    assert.equal(call.method, "GET");
+    assert.equal(call.url.origin, "https://game-api.test.k-id.com");
+    assert.equal(call.url.searchParams.has("etag"), false);
+    assert.equal(call.cache, "no-store");
+  }
+  assert.equal(adapter.calls[0].url.searchParams.get("challengeId"), challengeId);
+  assert.equal(adapter.calls[1].url.searchParams.get("challengeId"), challengeId);
+  assert.equal(adapter.calls[2].url.searchParams.get("sessionId"), sessionId);
+});
+
+test("every valid recheck does a fresh read and detects deleted/revoked session", async () => {
+  const adapter = setup([challenge, pass, session, challenge, pass, { status: 400, body: { error: "NOT_FOUND" } }]);
+  const first = await adapter.verifyCurrentGrant(binding);
+  assert.equal((await adapter.verifyCurrentGrant(first)).state, "revoked");
+  assert.equal(adapter.calls.filter((c) => c.url.pathname.endsWith("/session/get")).length, 2);
+});
+
+test("parent unlink or missing child identifier revokes despite historical PASS/email", async () => {
+  for (const override of [{ hasApproverEmail: false }, { hasApproverEmail: undefined }, { kuid: undefined }]) {
+    assert.equal((await verify([challenge, pass, { ...session, ...override }])).state, "revoked");
+  }
+});
+
+test("disabled or absent configured permission refuses a private account", async () => {
+  for (const permissions of [[], [{ name: permission, enabled: false }], [{ name: permission, enabled: "true" }]]) {
+    assert.equal((await verify([challenge, pass, { ...session, permissions }])).state, "refused");
+  }
+});
+
+test("wrong challenge type/id and session/jurisdiction/child mismatches fail closed", async () => {
+  await assert.rejects(verify([{ ...challenge, challengeId: otherId }]), protocol);
+  await assert.rejects(verify([{ ...challenge, type: "CHALLENGE_PARENT_INVITE" }]), protocol);
+  await assert.rejects(verify([challenge, pass], { ...binding, sessionId: otherId }), protocol);
+  for (const override of [{ sessionId: otherId }, { jurisdiction: "CA" }]) {
+    await assert.rejects(verify([challenge, pass, { ...session, ...override }]), protocol);
+  }
+  await assert.rejects(verify([challenge, pass, session], { ...binding, kuid: otherId }), protocol);
+});
+
+test("invalid bindings and a browser-only return do not call HTTP", async () => {
+  for (const record of [{ status: "PASS", sessionId, parentApproved: true },
+    { ...binding, challengeId: "" }, { ...binding, state: "valid" }, { ...binding, state: "unknown" }]) {
+    const adapter = setup([]);
+    await assert.rejects(adapter.verifyCurrentGrant(record), TypeError);
+    assert.equal(adapter.calls.length, 0);
+  }
+});
+
+test("unknown/malformed responses never create a grant", async () => {
+  for (const outcome of [{ status: "unknown" }, { status: "PASS" }]) {
+    await assert.rejects(verify([challenge, outcome]), protocol);
+  }
+  for (const override of [{ status: "REVOKED" }, { permissions: undefined }]) {
+    await assert.rejects(verify([challenge, pass, { ...session, ...override }]), protocol);
+  }
+  await assert.rejects(verify([{ status: 304 }]), protocol);
+});
+
+test("transport, rate-limit and auth failures propagate; never cached success", async () => {
+  await assert.rejects(verify([new Error("offline transport failed")]), /offline transport failed/);
+  for (const status of [401, 429, 500]) {
+    await assert.rejects(verify([{ status, body: { error: "synthetic" } }]), { code: "KAI_HTTP_ERROR", status });
+  }
+});

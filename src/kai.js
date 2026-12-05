@@ -1,0 +1,138 @@
+// Kai's documented k-ID CDK server API. Intentionally test-host-only and unwired
+// from Cognito. No default HTTP transport: the caller must explicitly inject it.
+const BASE = "https://game-api.test.k-id.com/api/v1";
+const PARENTAL = "CHALLENGE_PARENTAL_CONSENT";
+const text = (value) => typeof value === "string" && value.trim().length > 0;
+const id = (value) => typeof value === "string" && /^[a-z0-9]{8}-(?:[a-z0-9]{4}-){3}[a-z0-9]{12}$/i.test(value);
+
+function protocol(message) {
+  const error = new Error(message);
+  error.code = "KAI_PROTOCOL_ERROR";
+  return error;
+}
+
+/**
+ * Offline-testable server boundary, NOT an identity provider or account store.
+ * requiredPermissions must name actual permissions configured on the test product;
+ * there is no built-in k-ID "private-account" permission name.
+ */
+export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) {
+  if (!text(apiKey) || typeof fetch !== "function") {
+    throw new TypeError("Kai requires a server test API key and an explicit fetch function");
+  }
+  if (!Array.isArray(requiredPermissions) || !requiredPermissions.length ||
+      requiredPermissions.some((name) => !text(name)) ||
+      new Set(requiredPermissions).size !== requiredPermissions.length) {
+    throw new TypeError("Name the configured private-account consent permissions");
+  }
+  const permissions = [...requiredPermissions];
+
+  async function request(path, { query, body } = {}) {
+    const url = new URL(`${BASE}${path}`);
+    for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
+    const response = await fetch(url.href, {
+      method: body ? "POST" : "GET",
+      headers: { Authorization: `Bearer ${apiKey}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      // Do not forward the API key to a redirected host or use a cached grant.
+      redirect: "error",
+      cache: "no-store",
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (response.status === 304) throw protocol("Unconditional Kai read returned no current evidence");
+    const data = await response.json();
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw protocol("Invalid Kai response");
+    if (!response.ok) {
+      // NOT_FOUND is deliberately indistinguishable from a revoked/deleted session.
+      if (response.status === 400 && data.error === "NOT_FOUND") return null;
+      const error = new Error(`Kai request failed (HTTP ${response.status})`);
+      error.code = "KAI_HTTP_ERROR";
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  return {
+    /** Caller supplies its eligibility-checked jurisdiction and derived age only. */
+    async createConsentRequest({ jurisdiction, age }) {
+      if (!/^[a-z]{2}(?:-[a-z0-9]{1,3})?$/i.test(jurisdiction ?? "") ||
+          !Number.isInteger(age) || age < 0 || age > 150) {
+        throw new TypeError("Kai requires a jurisdiction and integer age");
+      }
+      const result = await request("/age-gate/check", { body: { jurisdiction, age } });
+      if (!result) throw protocol("Age gate was not found");
+      if (result.status === "PROHIBITED") return { state: "refused", reason: "provider-prohibited" };
+      if (result.status === "PASS") {
+        // ACTIVE alone (including adult/age-assurance success) is not parental consent.
+        return { state: "refused", reason: "parental-consent-not-established" };
+      }
+      if (result.status !== "CHALLENGE" || !id(result.challenge?.challengeId)) {
+        throw protocol("Expected a documented consent challenge");
+      }
+      if (result.challenge.type !== PARENTAL) {
+        return { state: "refused", reason: "not-parental-consent" };
+      }
+      return {
+        state: "pending", jurisdiction, challengeId: result.challenge.challengeId,
+        // Presentation only. These are never proof of a grant.
+        ...(text(result.challenge.url) ? { url: result.challenge.url } : {}),
+        ...(text(result.challenge.oneTimePassword) ? { oneTimePassword: result.challenge.oneTimePassword } : {}),
+      };
+    },
+
+    /**
+     * binding is a TRUSTED SERVER RECORD, never browser callback/query data.
+     * Caller enforces pending expiry and atomically checks the latest record before
+     * applying results. Local terminal states must never be revived by old PASSes.
+     */
+    async verifyCurrentGrant(binding) {
+      if (["refused", "revoked"].includes(binding?.state)) {
+        return { state: binding.state, reason: "local-terminal-state" };
+      }
+      if (binding?.state === "expired") return { state: "refused", reason: "enrollment-expired" };
+      if (!["pending", "valid"].includes(binding?.state) || !id(binding.challengeId) ||
+          !text(binding.jurisdiction) ||
+          (binding.sessionId !== undefined && !id(binding.sessionId)) ||
+          (binding.kuid !== undefined && !id(binding.kuid))) {
+        throw new TypeError("Kai verification requires the stored consent binding");
+      }
+      if (binding.state === "valid" && (!id(binding.sessionId) || !id(binding.kuid))) {
+        throw new TypeError("A valid grant must retain its session and child binding");
+      }
+      const challenge = await request("/challenge/get", { query: { challengeId: binding.challengeId } });
+      if (!challenge) return { state: "refused", reason: "challenge-not-found" };
+      if (challenge.challengeId !== binding.challengeId || challenge.type !== PARENTAL) {
+        throw protocol("Parental challenge binding mismatch");
+      }
+      const outcome = await request("/challenge/get-status", { query: { challengeId: binding.challengeId } });
+      if (!outcome) return { state: "refused", reason: "challenge-not-found" };
+      if (outcome.status === "FAIL") return { state: "refused", reason: "provider-challenge-failed" };
+      if (["PENDING", "IN_PROGRESS"].includes(outcome.status)) return { state: "pending" };
+      if (outcome.status !== "PASS" || !id(outcome.sessionId)) throw protocol("Invalid challenge outcome");
+      if (binding.sessionId && binding.sessionId !== outcome.sessionId) throw protocol("Consent session binding mismatch");
+
+      const session = await request("/session/get", { query: { sessionId: outcome.sessionId } });
+      if (!session) return { state: "revoked", reason: "session-not-found" };
+      if (session.sessionId !== outcome.sessionId || session.jurisdiction !== binding.jurisdiction ||
+          (binding.kuid && session.kuid !== binding.kuid)) throw protocol("Current session binding mismatch");
+      if (session.status !== "ACTIVE") throw protocol("Unexpected session status");
+      if (session.hasApproverEmail !== true || !id(session.kuid)) {
+        return { state: "revoked", reason: "parent-link-missing" };
+      }
+      if (!Array.isArray(session.permissions)) throw protocol("Missing session permissions");
+      if (!permissions.every((name) => session.permissions.some((p) => p.name === name && p.enabled === true))) {
+        return { state: "refused", reason: "required-permission-missing" };
+      }
+      return {
+        state: "valid", challengeId: binding.challengeId, sessionId: session.sessionId,
+        jurisdiction: session.jurisdiction, kuid: session.kuid,
+        // Local scope, not a vendor permission name. Never authorize social sharing.
+        scopes: ["private-account"],
+        parentEvidence: {
+          type: PARENTAL, status: "PASS", hasApproverEmail: true,
+          ...(text(outcome.approverEmail) ? { approverEmail: outcome.approverEmail } : {}),
+        },
+      };
+    },
+  };
+}
