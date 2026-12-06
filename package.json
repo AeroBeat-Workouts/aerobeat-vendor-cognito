@@ -5,6 +5,6 @@
   "private": true,
   "type": "module",
   "description": "Amazon Cognito sign-in for AeroBeat: implements the IdentityProvider seam.",
-  "exports": { ".": "./src/index.js" },
+  "exports": { ".": "./src/index.js", "./kai-client": "./src/kai-client.js" },
   "scripts": { "test": "node scripts/run-tests.js" }
 }
