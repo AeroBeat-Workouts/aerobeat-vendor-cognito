@@ -6,9 +6,9 @@ Owner: `aerobeat-web-assembly-fchaw.3`. This is a temporary vendor QA tool, not 
 
 Derrick is the controlled TEST parent. C4 relays the actual parent decisions; agents receive NO inbox access. C4-confirmed owned Gmail plus-addresses use +kai1, +kai2, etc. Run exactly ONE decision per invocation and one challenge at a time: refusal/+kai1 first, approval/+kai2 only later. The approved process remains alive for the same parent's real portal revocation and cleanup. No agent inbox/portal adapter or credential copy is needed. Parent owns execution and C4 relay; preparation must not start a server/browser/SDK, load secrets or send anything. No execution until Parent releases it.
 
-### Existing local composition — not externally executed
+### Existing source/local composition
 
-The private `.tmp/kai-lifecycle-qa.mjs` reuses the approved `../.under13-erasure-vendor/test/child-consent-http.test.js` composition: actual Cognito RS256 verifier, synthetic local JWKS/current-user lookup, signed normal-parent fixture token through real HTTP GET/me, and existing enrollment API/manager. Frozen imports are `.under13-retention-service`3b52bcf and `.under13-erasure-cognito`5e85, not changing canonical main. Only Kai upstream is real TEST. This is SOURCE/LOCAL app authentication, NOT actual Cognito sign-in or production acceptance. No trusted parent DTO is made from callback/mailbox. Each invocation gets fresh local stores and one consistent parent-fixture email.
+The private `.tmp/kai-lifecycle-qa.mjs` reuses the approved `../.under13-erasure-vendor/test/child-consent-http.test.js` composition: actual Cognito RS256 verifier, synthetic local JWKS/current-user lookup, signed normal-parent fixture token through real HTTP GET/me, and existing enrollment API/manager. Frozen imports are `.under13-retention-service`3b52bcf and `.under13-erasure-cognito`5e85, not changing canonical main. Only Kai upstream is real TEST. This is SOURCE/LOCAL app authentication, NOT actual Cognito sign-in or production acceptance. No trusted parent DTO is made from callback/mailbox. Each NEW case gets fresh local stores and one consistent parent-fixture email. Resume instead reuses the exact retained store, enrollment and existing parent identity.
 
 Existing file-backed stores use private0700 `/dev/shm`: normal filesystem behavior across requests/processes, RAM-only contact state, not power-loss durability. The existing synthetic notice/outbox stays in RAM with `synthetic-notice-v1`; no SES/new channel, child bootstrap or new AWS actor. Raw-only claim,404 setter and direct raw cleanup are removed.
 
@@ -37,7 +37,17 @@ unset KAI_QA_PARENT_EMAIL
 
 Operator sequence is `START`, `SEND`, wait for email milestone/C4/Derrick, then `C4_CONFIRMED_DENY` or `C4_CONFIRMED_APPROVE`. Approved run subsequently waits for `C4_CONFIRMED_REVOKE`. These are scheduling confirmations, never provider decisions. Do not send a second challenge while a first is active. No production Kai, external parent, paid verification, business configuration, deployment or new AWS actor is authorized.
 
-## Current actual result — December 6, before release
+### Retained-state recovery — no human response deadline
+
+Parent reports the first real manager/+kai1 run ended at09:49:48 with operator AbortError, NOT provider refusal. Claim200, SDK send-email200 and stream200 were observed; no session or refusal is established. The old browser/server closed and the exact RAM-backed fixture remains. Do not resend, create another challenge, delete that store or start +kai2.
+
+After Parent releases recovery, supply the SAME privately entered plus-address and normal flags, adding `--resume-receipt '<current-manager-runreceipt>'`. Only current manager receipts with matching source/local boundary, pins, bound case, completed claim/email, retained store, existing parent-a identity/athlete and stored enrollment/parent/claim binding are accepted. Historical raw-only receipts are rejected; receipt IDs are not adopted into manager state. Validation precedes secret loading/listening. Original receipt stays immutable; continuation writes a NEW exclusive0600 receipt. Resume never removes the retained root, even after service-owned cleanup.
+
+Resume recreates only the SAME real API/auth/manager/raw-client composition, using new RAM-only local JWT/JWKS keys. No SDK bundle/page/browser, enrollment, claim or email is started. It makes ONE authenticated `/session` observation and prints `KAI_RESUME_OBSERVATION` with actual HTTP/status and safe alias. It does not force the requested refusal. If pending, `KAI_RESUME_WAIT` leaves server/state alive awaiting actual `C4_CONFIRMED_DENY` with NO human deadline. That confirmation releases one further normal observation. Real refused results use existing same-parent cleanup. Other outcomes are recorded truthfully and retained, not turned into refusal. If still pending after confirmation, `KAI_RESUME_PENDING_AFTER_CONFIRMATION` waits indefinitely without more polls; only Parent may enter `KEEP_STATE_EXIT` to close and retain the fixture. No loops or automatic +kai2.
+
+All operator questions, including future new runs/revocation, now have NO artificial5/20minute timeout. Normal network/SDK timeouts remain. This source change cannot alter an already-running older process; Parent owns collection/recovery and actual C4 relay. Preparation performs no external calls.
+
+## Earlier actual result — December 6, before parent-flow release
 
 C4 corrected the timing: the earlier 00:07 diagnostic preceded Derrick adding localhost ports 3000 and 5173. Those earlier403 results are not evidence that an effective localhost entry failed. After the actual configuration change, one authorized same-origin startup returned200 for SDK client/challenge, client/attest and age-gate/get-requirements. The requirements were available and no browser error occurred. All original receipts remained byte-identical.
 
@@ -62,7 +72,7 @@ The earlier server-side HTTP 400 `INVALID_INPUT` check omitted a session ID. Tha
 
 ## Smallest continuation
 
-Await Parent's release to run refused/+kai1 first through the C4/Derrick human-parent relay above. There is no agent inbox-access or deployed-Kai-route dependency. Only after that owned flow is finished and Parent releases the next case, run approved/+kai2 and preserve that process through real parent revocation. Do not use the404 setter, guessed endpoints or obsolete host. Never replay the old consumed token or adopt its raw-only challenge into the manager. Refused/approved/session/revoked/hard-delete and the actual manager bridge remain externally unexercised.
+Await Parent's release to RESUME the exact retained manager/+kai1 case above, not create it again. Parent owns the one observation and C4/Derrick relay. No agent inbox-access or deployed-Kai-route dependency exists. No +kai2 until this owned case is resolved and Parent explicitly releases the next case. Do not use the404 setter, guessed endpoints, obsolete host, consumed token or raw-only challenge adoption. Genuine manager claim/email are Parent-observed; actual refusal/approval/revocation/scoped deletion remain unproved.
 
 ## Reuse after authorization
 
