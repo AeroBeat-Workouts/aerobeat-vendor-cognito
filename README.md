@@ -4,8 +4,8 @@ Amazon Cognito sign-in for AeroBeat. Implements the `IdentityProvider` seam from
 `aerobeat-bsgen-service` (`src/seams/accounts.js`): a bearer ID token in, a verified
 identity (`cognito:<sub>`, email) out, or `null`.
 
-AeroBeat owns athletes and tiers (`AthleteStore`); this repo only proves who signed in.
-Swap it for another provider by implementing the same one function.
+AeroBeat owns athletes and tiers (`AthleteStore`); the Cognito adapter only proves
+who signed in. Swap it for another provider by implementing the same one function.
 
 JWT verification is local: RS256 against the pool's public keys (cached), checking
 issuer, audience, `token_use=id` and expiry. Every valid token then requires a live
@@ -38,6 +38,18 @@ Run the source-only unit suite with `npm test`. It uses local signing keys and f
 lookup responses; it does not call AWS or prove deployed API behavior.
 
 Live pool: `us-east-1_5vfqfRKzQ` (`aerobeat-athletes`), app client `aerobeat-game`.
+
+## Kai TEST transport
+
+The separate `@aerobeat/vendor-cognito/kai-client` export provides the current
+server-side Kai TEST transport. It uses only the supplied new TEST host, an
+explicit server key and injected HTTP transport. The service's framework-neutral
+Kai manager owns consent decisions, parent binding and feature mapping; this
+vendor never decides account authority. See `docs/kai-client.md`.
+
+Run `node --test test/kai-client.spec.js` for its offline transport checks. The old
+server age-gate adapter is removed, not retained as a fallback. These tests do not
+prove an actual configured Kai lifecycle or enable real child accounts.
 
 ## License
 
