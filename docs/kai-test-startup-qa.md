@@ -10,7 +10,32 @@ Owner: `aerobeat-web-assembly-fchaw.3`. This is the official SDK TEST app and ac
 - Both approved cases' normal scoped hard-delete requests returned400 `FEATURE_DISABLED`. Our API correctly stopped access and returned202/deleting. Direct inspection of the actual stores confirmed consent email, age, KUID and challenge data removed. Each keeps five minimal records: enrollment metadata, parent owner ID, two session bindings and stopped marker. These are retry records, not proof of complete physical erasure.
 - Derrick accepted this **vendor-limited in TEST** outcome11:26 through C4. Kai documents hard delete as per-developer opt-in. Follow-up `aerobeat-web-assembly-4uwnw` belongs to C4; the [support question draft](kai-hard-delete-support-draft.md) is saved, not sent. No default soft revoke or NOT_FOUND was substituted for permanent-erasure proof.
 
-C4/Derrick separately approved three web declaration permissions: `multiplayer` (existing asynchronous Friends interaction, not live rooms), `in-game-purchases` and `custom-username`. Ranked boards, custom avatar, private text chat and voice chat are excluded from the current0.1.4 declaration. Public legal metadata and the existing square app icon are being wired for one TEST declaration run only; no dashboard, production setting or child UI change is authorized.
+## Web declaration — one real TEST run passed December 6
+
+The source-owned `examples/kai-web-declaration.js` supplies `declare` to the actual `KidCoreProvider` mount in `examples/kai-test-web.js`. The existing private lifecycle entry consumes those same props. Official SDK `@k-id/core-react`1.0.0 returned **HTTP200 from exactly one `/fapi/v1/declare` POST**. The actual transmitted JSON exactly matched the source configuration. The only other POSTs were SDK client challenge and attestation. No parent email, age gate, server key, dashboard or production change was involved. The temporary app/browser closed normally. This is actual SDK TEST acceptance, not shipped0.1.4 child UI or a new consent-grant test.
+
+C4 approved this exact feature inventory:
+
+| SDK permission | Decision and reason |
+| --- | --- |
+| `multiplayer` | Include: existing asynchronous Friends requests/feed/reactions fit the SDK's online-interaction definition. Live rooms have not shipped. |
+| `in-game-purchases` | Include: the existing Stripe subscription buys in-app entitlement/content. No charge was made. |
+| `custom-username` | Include: athletes select a unique Friends-visible handle from suggestions. Free-form typing is not claimed. |
+| `leaderboard-and-rankings` | Exclude: Friends' bests are explicitly unranked and recent-first, not competitive positions. |
+| `custom-avatar` | Exclude: current onboarding has a fixed placeholder and no avatar step; the future policy is not a0.1.4 commitment. |
+| `text-chat-private` | Exclude: fixed emoji reactions and structured notices are not free-form direct messages. |
+| `voice-chat` | Exclude: future bundled multiplayer planning, not current0.1.4 delivery. |
+
+Names and meanings come from the official SDK `PERMISSIONS.md`. Product inventory used the selected paired014 Friends/checkout domains, actual menu-integration Friends/onboarding and approved Friends/lobby plans; it did not infer a working feature from a mockup alone.
+
+Exact metadata accepted by the real SDK:
+
+- Privacy: `https://www.aerobeat-workouts.com/legal/privacy/` — fresh public GET200, actual Privacy Policy title.
+- Terms: `https://www.aerobeat-workouts.com/legal/terms/` — fresh public GET200, actual Terms of Service content.
+- Support: `aerobeat.workouts@gmail.com`.
+- Icon: `https://www.aerobeat-workouts.com/icon-512.png` — fresh public GET200/image/png,512×512,423754bytes, below5MB. Website owner published the same existing favicon art as PNG, without new art or changing the original favicon. Keep the Kai icon aligned if the website app icon changes.
+
+Source syntax checks and the existing SDK/local-composition offline bundle checks also passed. Those offline checks are not substituted for the real HTTP200 declaration result above. The sections below retain the earlier preparation/recovery history; their old no-business-configuration restriction predates this separate C4-approved TEST-only declaration run.
 
 ## Prepared parent flow — December 6, 09:14 ET correction
 
