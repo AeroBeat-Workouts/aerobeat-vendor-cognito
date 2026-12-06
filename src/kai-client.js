@@ -38,7 +38,7 @@ function session(data, requestedId) {
     (data.hasApproverEmail === undefined || typeof data.hasApproverEmail === "boolean") &&
     (data.managedBy === undefined || ["PLAYER", "GUARDIAN"].includes(data.managedBy)) &&
     ["ageStatus", "ageCategory", "dateOfBirth", "etag"].every((key) => data[key] === undefined || text(data[key])) &&
-    (data.allowances === undefined || Array.isArray(data.allowances)) &&
+    (data.allowances === undefined || data.allowances === null || Array.isArray(data.allowances)) &&
     (data.requiredDataProcessingConsentFor === undefined ||
       (Array.isArray(data.requiredDataProcessingConsentFor) && data.requiredDataProcessingConsentFor.every(text))) &&
     (data.ageVerification === undefined || data.ageVerification === null ||

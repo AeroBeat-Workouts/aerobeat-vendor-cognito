@@ -123,6 +123,18 @@ test("session get returns fresh current age/permissions without any feature or a
   assert.equal(client.createAthlete, undefined);
 });
 
+test("session preserves nullable optional allowances from the real TEST response", async () => {
+  for (const allowances of [null, []]) {
+    const body = { ...active, permissions: [], allowances };
+    const { client, calls } = setup([{ body }]);
+    assert.deepEqual(await client.getSession(sessionId), body);
+    assert.equal(calls.length, 1);
+  }
+  for (const allowances of [false, 1, "none", {}]) {
+    await assert.rejects(setup([{ body: { ...active, allowances } }]).client.getSession(sessionId), protocol);
+  }
+});
+
 test("session optional age omission stays raw; malformed types or foreign session fail", async () => {
   const minimal = { sessionId, status: "ACTIVE", jurisdiction: "US", permissions: [] };
   assert.deepEqual(await setup([{ body: minimal }]).client.getSession(sessionId), minimal);
