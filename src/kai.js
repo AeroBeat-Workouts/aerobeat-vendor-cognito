@@ -27,7 +27,7 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
   }
   const permissions = [...requiredPermissions];
 
-  async function request(path, { query, body } = {}) {
+  async function request(path, { query, body, emptySuccess = false } = {}) {
     const url = new URL(`${BASE}${path}`);
     for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
     const response = await fetch(url.href, {
@@ -39,6 +39,10 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (response.status === 304) throw protocol("Unconditional Kai read returned no current evidence");
+    if (emptySuccess && response.status === 200) {
+      if ((await response.text()).trim() !== "") throw protocol("Expected empty Kai deletion response");
+      return true;
+    }
     const data = await response.json();
     if (!data || typeof data !== "object" || Array.isArray(data)) throw protocol("Invalid Kai response");
     if (!response.ok) {
@@ -53,6 +57,39 @@ export function createKaiConsentAdapter({ apiKey, fetch, requiredPermissions }) 
   }
 
   return {
+    /**
+     * Erase only the addressed product session and embedded consent. This does NOT
+     * erase standalone challenges, the KUID child profile, or adult account data.
+     * The caller authorizes rights requests using its stored relationship, not a
+     * fresh gameplay grant. Retain unresolved cleanup references for retry/manual
+     * erasure; a missing/revoked session is not evidence of physical erasure.
+     */
+    async deleteConsentData(binding) {
+      if (!binding || typeof binding !== "object" ||
+          (binding.sessionId !== undefined && !id(binding.sessionId)) ||
+          (binding.challengeId !== undefined && !id(binding.challengeId)) ||
+          (binding.kuid !== undefined && !id(binding.kuid))) {
+        throw new TypeError("Kai erasure requires a trusted stored provider binding");
+      }
+      let sessionId = binding.sessionId;
+      if (!sessionId && binding.challengeId) {
+        const outcome = await request("/challenge/get-status", { query: { challengeId: binding.challengeId } });
+        if (!outcome) return { deleted: false, reason: "challenge-not-found-erasure-unconfirmed" };
+        if (["PENDING", "IN_PROGRESS", "FAIL"].includes(outcome.status)) {
+          return { deleted: false, reason: "challenge-data-erasure-unsupported" };
+        }
+        if (outcome.status !== "PASS" || !id(outcome.sessionId)) throw protocol("Invalid challenge outcome for erasure");
+        sessionId = outcome.sessionId;
+      }
+      if (!sessionId) return { deleted: false, reason: "session-id-unavailable" };
+      const result = await request("/session/delete", {
+        body: { sessionId, hardDelete: true }, emptySuccess: true,
+      });
+      if (result === null) return { deleted: false, reason: "session-not-found-erasure-unconfirmed" };
+      if (result !== true) throw protocol("Unexpected Kai erasure result");
+      return { deleted: true, scope: "session-and-embedded-consent" };
+    },
+
     /** Caller supplies its eligibility-checked jurisdiction and derived age only. */
     async createConsentRequest({ jurisdiction, age }) {
       if (!/^[a-z]{2}(?:-[a-z0-9]{1,3})?$/i.test(jurisdiction ?? "") ||

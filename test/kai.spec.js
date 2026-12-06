@@ -26,7 +26,7 @@ function setup(replies) {
       const reply = replies.shift();
       if (reply instanceof Error) throw reply;
       const status = typeof reply.status === "number" ? reply.status : 200;
-      return new Response(status === 304 ? null : JSON.stringify(reply.body ?? reply), { status });
+      return new Response(status === 304 || reply.empty ? null : JSON.stringify(reply.body ?? reply), { status });
     },
   });
   return { ...adapter, calls };
@@ -209,6 +209,85 @@ test("empty or nonstring expected identity fails before transport", async () => 
     await assert.rejects(adapter.verifyCurrentGrant(binding, { expectedApproverEmail }), TypeError);
     assert.equal(adapter.calls.length, 0);
   }
+});
+
+test("erasure posts documented hardDelete to only the stored product session", async () => {
+  const adapter = setup([{ status: 200, empty: true }]);
+  assert.deepEqual(await adapter.deleteConsentData({ ...binding, status: "revoked", sessionId, kuid }), {
+    deleted: true, scope: "session-and-embedded-consent",
+  });
+  assert.equal(adapter.calls.length, 1);
+  const call = adapter.calls[0];
+  assert.equal(call.url.href, "https://game-api.test.k-id.com/api/v1/session/delete");
+  assert.equal(call.method, "POST");
+  assert.deepEqual(JSON.parse(call.body), { sessionId, hardDelete: true });
+  assert.equal(call.headers.Authorization, "Bearer synthetic-test-key");
+  assert.equal(call.redirect, "error");
+  assert.equal(call.cache, "no-store");
+});
+
+test("cleanup resolves late approval using stored challenge and does not require gameplay consent", async () => {
+  const adapter = setup([pass, { status: 200, empty: true }]);
+  assert.equal((await adapter.deleteConsentData({ ...binding, status: "expired" })).deleted, true);
+  assert.equal(adapter.calls[0].url.pathname, "/api/v1/challenge/get-status");
+  assert.equal(adapter.calls[0].url.searchParams.get("challengeId"), challengeId);
+  assert.deepEqual(JSON.parse(adapter.calls[1].body), { sessionId, hardDelete: true });
+});
+
+test("repeated missing session is idempotent but never falsely attests physical erasure", async () => {
+  const missing = { status: 400, body: { error: "NOT_FOUND" } };
+  const adapter = setup([missing, missing]);
+  const expected = { deleted: false, reason: "session-not-found-erasure-unconfirmed" };
+  assert.deepEqual(await adapter.deleteConsentData({ sessionId }), expected);
+  assert.deepEqual(await adapter.deleteConsentData({ sessionId }), expected);
+  assert.equal(adapter.calls.length, 2);
+  for (const call of adapter.calls) assert.equal(JSON.parse(call.body).hardDelete, true);
+});
+
+test("pending/refused/missing challenges and KUID-only data do not fabricate erasure", async () => {
+  for (const status of ["PENDING", "IN_PROGRESS", "FAIL"]) {
+    const adapter = setup([{ status }]);
+    assert.deepEqual(await adapter.deleteConsentData(binding), { deleted: false, reason: "challenge-data-erasure-unsupported" });
+    assert.equal(adapter.calls.length, 1);
+  }
+  assert.deepEqual(await setup([{ status: 400, body: { error: "NOT_FOUND" } }]).deleteConsentData(binding), {
+    deleted: false, reason: "challenge-not-found-erasure-unconfirmed",
+  });
+  const adapter = setup([]);
+  assert.deepEqual(await adapter.deleteConsentData({ kuid }), { deleted: false, reason: "session-id-unavailable" });
+  assert.equal(adapter.calls.length, 0);
+});
+
+test("malformed erasure bindings and challenge replies never issue a delete", async () => {
+  for (const record of [undefined, null, "session", { sessionId: "bad" },
+    { challengeId: "bad" }, { sessionId, kuid: "bad" }]) {
+    const adapter = setup([]);
+    await assert.rejects(adapter.deleteConsentData(record), TypeError);
+    assert.equal(adapter.calls.length, 0);
+  }
+  for (const outcome of [{ status: "PASS" }, { status: "unknown", sessionId }]) {
+    const adapter = setup([outcome]);
+    await assert.rejects(adapter.deleteConsentData(binding), protocol);
+    assert.equal(adapter.calls.length, 1);
+  }
+});
+
+test("disabled hard delete, dependencies, auth, rate and network errors are not successes", async () => {
+  for (const [status, error] of [[400, "FEATURE_DISABLED"], [400, "ESSENTIAL_DEPENDENTS_EXIST"],
+    [401, "UNAUTHORIZED"], [429, "RATE_LIMITED"], [500, "INTERNAL_ERROR"]]) {
+    await assert.rejects(setup([{ status, body: { error } }]).deleteConsentData({ sessionId }), {
+      code: "KAI_HTTP_ERROR", status,
+    });
+  }
+  await assert.rejects(setup([new Error("synthetic network failure")]).deleteConsentData({ sessionId }), /synthetic network failure/);
+});
+
+test("only documented empty HTTP200 hard-delete result confirms session erasure", async () => {
+  for (const reply of [{ status: 200, body: {} }, { status: 200, body: { deleted: true } },
+    { status: 202, body: { deleted: true } }]) {
+    await assert.rejects(setup([reply]).deleteConsentData({ sessionId }), protocol);
+  }
+  await assert.rejects(setup([{ status: 204, empty: true }]).deleteConsentData({ sessionId }));
 });
 
 test("transport, rate-limit and auth failures propagate; never cached success", async () => {
