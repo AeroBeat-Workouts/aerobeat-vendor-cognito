@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 if (!process.argv.includes('--run')) { console.error('Require --run for real Kai TEST SDK startup'); process.exit(2); }
 const diagnostic = process.argv.includes('--diagnostic');
+const outAt = process.argv.indexOf('--out');
+if (outAt >= 0 && !process.argv[outAt + 1]) { console.error('Require --out filename'); process.exit(2); }
 const root = fileURLToPath(new URL('../', import.meta.url));
 const harness = resolve(root, '.tmp/kai-sdk-harness');
 const tools = createRequire(resolve(root, '../aerobeat-web-assembly/package.json'));
@@ -87,18 +89,16 @@ try {
   });
   let firstResponseSeen = false, finishDiagnostic;
   const diagnosticDone = new Promise(ok => { finishDiagnostic = ok; });
-  if (diagnostic) {
-    proof.diagnosticOnly = true;
-    // Continue the SDK's exact initial requests unchanged. Once its first
-    // response arrives, stop subsequent API work rather than seek success.
-    await context.route('https://kai-api.test.k-id.com/**', route => firstResponseSeen ? route.abort() : route.continue());
-  }
+  if (diagnostic) proof.diagnosticOnly = true;
+  // Initial SDK requests are unchanged. Diagnostics stop on first response;
+  // ordinary startup stops on first error and never retries a refusal.
+  await context.route('https://kai-api.test.k-id.com/**', route => firstResponseSeen ? route.abort() : route.continue());
   const page = await context.newPage();
   page.on('response', response => {
     const url = new URL(response.url());
     if (url.origin !== 'https://kai-api.test.k-id.com') return;
     proof.requests.push({ path: url.pathname, method: response.request().method(), status: response.status() });
-    if (diagnostic && !firstResponseSeen) {
+    if (!firstResponseSeen && (diagnostic || response.status() >= 400)) {
       firstResponseSeen = true;
       safeDiagnostic(response).then(value => { proof.firstResponse = value; finishDiagnostic(); });
     }
@@ -106,7 +106,7 @@ try {
   page.on('requestfailed', request => {
     const url = new URL(request.url());
     if (url.origin === 'https://kai-api.test.k-id.com') proof.browserFailures.push({ path: url.pathname,
-      failure: diagnostic && firstResponseSeen ? 'intentional-diagnostic-stop' : request.failure()?.errorText === 'net::ERR_FAILED' ? 'net::ERR_FAILED' : 'browser-network-failure' });
+      failure: firstResponseSeen ? 'intentional-stop-after-response' : request.failure()?.errorText === 'net::ERR_FAILED' ? 'net::ERR_FAILED' : 'browser-network-failure' });
   });
   await page.goto(origin, { waitUntil: diagnostic ? 'domcontentloaded' : 'networkidle', timeout: 30000 });
   if (diagnostic) {
@@ -129,9 +129,9 @@ try {
   await browser?.close();
   if (server?.listening) await new Promise(ok => server.close(ok));
   proof.finishedAt = new Date().toISOString();
-  const out = resolve(root, diagnostic ? '.tmp/kai-sdk-403-diagnostic.json' : '.tmp/kai-sdk-startup.json');
+  const out = resolve(root, outAt >= 0 ? process.argv[outAt + 1] : diagnostic ? '.tmp/kai-sdk-403-diagnostic.json' : '.tmp/kai-sdk-startup.json');
   await mkdir(dirname(out), { recursive: true });
-  await writeFile(out, `${JSON.stringify(proof, null, 2)}\n`, { mode: 0o600, ...(diagnostic ? { flag: 'wx' } : {}) });
+  await writeFile(out, `${JSON.stringify(proof, null, 2)}\n`, { mode: 0o600, ...(diagnostic || outAt >= 0 ? { flag: 'wx' } : {}) });
   console.log(JSON.stringify(proof));
   if (proof.status.endsWith('failed')) process.exitCode = 1;
 }
