@@ -1,6 +1,16 @@
 # Genuine Kai TEST SDK startup check
 
-Owner: `aerobeat-web-assembly-fchaw.3`. This is a temporary vendor QA tool, not product UI or consent acceptance. It mounts the official published SDK, without a server secret or a declaration that could change product settings.
+Owner: `aerobeat-web-assembly-fchaw.3`. This is the official SDK TEST app and actual backend composition, not shipped child UI. Kai requests and human decisions are real; application authentication, current-user lookup and notice outbox are local fixtures. No server secret reaches the browser.
+
+## Verified outcome — December 6, 11:26 ET
+
+- +kai2: genuine refusal and authenticated API200/refused; owned records0, no session or vendor-erasure claim.
+- +kai3: genuine approved/fresh200 after the narrow nullable-allowances repair2b856ab. Supplier checks15/15 and normal Cognito11/11 pass.
+- +kai4: genuine approved/fresh200 with the same private session proof, then Derrick withdrew all access in the same open tab. The portal showed404, but the actual backend independently returned200/revoked.
+- Both approved cases' normal scoped hard-delete requests returned400 `FEATURE_DISABLED`. Our API correctly stopped access and returned202/deleting. Direct inspection of the actual stores confirmed consent email, age, KUID and challenge data removed. Each keeps five minimal records: enrollment metadata, parent owner ID, two session bindings and stopped marker. These are retry records, not proof of complete physical erasure.
+- Derrick accepted this **vendor-limited in TEST** outcome11:26 through C4. Kai documents hard delete as per-developer opt-in. Follow-up `aerobeat-web-assembly-4uwnw` belongs to C4; the [support question draft](kai-hard-delete-support-draft.md) is saved, not sent. No default soft revoke or NOT_FOUND was substituted for permanent-erasure proof.
+
+C4/Derrick separately approved three web declaration permissions: `multiplayer` (existing asynchronous Friends interaction, not live rooms), `in-game-purchases` and `custom-username`. Ranked boards, custom avatar, private text chat and voice chat are excluded from the current0.1.4 declaration. Public legal metadata and the existing square app icon are being wired for one TEST declaration run only; no dashboard, production setting or child UI change is authorized.
 
 ## Prepared parent flow — December 6, 09:14 ET correction
 
